@@ -1,14 +1,22 @@
 import { Navigation } from "../components/Navigation";
 import { motion, AnimatePresence } from "motion/react";
 import { useParams, Link } from "react-router";
-import { ExternalLink, Github, ArrowLeft, CheckCircle, Info, Star, ShieldAlert, Share2, Check } from "lucide-react";
+import { ExternalLink, Github, ArrowLeft, CheckCircle, Info, Star, ShieldAlert, Share2, Check, Wrench, Pin } from "lucide-react";
 import { useState } from "react";
 import { usePortfolio } from "../context/PortfolioContext";
-import playPng from "../../../assets/paly.png";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { PlatformIcon } from "../components/PlatformIcon";
+import { DevelopmentStatusModal } from "../components/DevelopmentStatusModal";
+import {
+  getProjectAvailabilityLinks,
+  getProjectKeywords,
+  isDevelopmentStatus,
+} from "../utils/projectHelpers";
 
 export function ProjectDetail() {
   const { projectId } = useParams();
   const [showAlert, setShowAlert] = useState(false);
+  const [showDevModal, setShowDevModal] = useState(false);
 
   // Highly detailed project specs representing all completed & active works of MD. ABDUL HAMIM LEON
   const projectData: Record<string, any> = {
@@ -337,36 +345,64 @@ export function ProjectDetail() {
 
   const { projects } = usePortfolio();
   const dbProject = projects.find(p => String(p.id) === String(projectId));
+  const staticProject = projectData[projectId || ""];
 
-  const project = projectData[projectId || ""] ? {
-    ...projectData[projectId || ""],
+  const project = staticProject ? {
+    ...staticProject,
     ...(dbProject ? {
-      liveLink: dbProject.liveLink || projectData[projectId || ""].liveLink,
-      playstoreLink: dbProject.playstoreLink || projectData[projectId || ""].playstoreLink,
-      githubLink: dbProject.githubLink || projectData[projectId || ""].githubLink,
-    } : {})
+      name: dbProject.name || staticProject.name,
+      tagline: dbProject.category || staticProject.tagline,
+      category: dbProject.category || staticProject.tagline,
+      description: dbProject.description || staticProject.description,
+      tech: dbProject.tech && dbProject.tech.length > 0 ? dbProject.tech : staticProject.tech,
+      impact: dbProject.impact || staticProject.impact,
+      keywords: dbProject.keywords,
+      status: dbProject.status || staticProject.status,
+      image: dbProject.image || "🚀",
+      users: dbProject.users,
+      availabilityLinks: dbProject.availabilityLinks,
+      developmentMessage: dbProject.developmentMessage,
+      pinned: dbProject.pinned,
+      liveLink: dbProject.liveLink ?? staticProject.liveLink,
+      playstoreLink: dbProject.playstoreLink ?? staticProject.playstoreLink,
+      githubLink: dbProject.githubLink ?? staticProject.githubLink,
+    } : { image: "🚀" })
   } : (dbProject ? {
     name: dbProject.name,
     tagline: dbProject.category,
+    category: dbProject.category,
     description: dbProject.description,
     tech: dbProject.tech || [],
     features: [],
     impact: dbProject.impact || "Mobile/Web App",
+    keywords: dbProject.keywords,
     metrics: ["Highly Secure Systems", "Robust Architecture", "Excellent Performance"],
     status: dbProject.status || "Active",
+    image: dbProject.image || "🚀",
+    users: dbProject.users,
+    availabilityLinks: dbProject.availabilityLinks,
+    developmentMessage: dbProject.developmentMessage,
+    pinned: dbProject.pinned,
     liveLink: dbProject.liveLink || "",
     playstoreLink: dbProject.playstoreLink || "",
     githubLink: dbProject.githubLink || ""
   } : null) || {
     name: "PROJECT SPECIFICATION",
     tagline: "Dynamic technical profile loading...",
+    category: "",
     description: "Check out details of other projects in the dynamic portfolio list.",
     tech: [],
     features: [],
     impact: "Mobile/Web App",
+    keywords: [],
     metrics: ["Highly Secure Systems", "Robust Architecture", "Excellent Performance"],
-    status: "Active"
+    status: "Active",
+    image: "🚀"
   };
+
+  const keywords = getProjectKeywords(project);
+  const availabilityLinks = getProjectAvailabilityLinks(project);
+  const isDev = isDevelopmentStatus(project.status);
 
   const [copiedShare, setCopiedShare] = useState(false);
 
@@ -420,65 +456,132 @@ export function ProjectDetail() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8 }}
           >
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-sm mb-6">
-              <Star className="w-4 h-4 text-purple-400" />
-              <span className="text-sm text-gray-300 tracking-wide font-mono uppercase">{project.status}</span>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-6 mb-6">
+              <ProjectIcon image={project.image} name={project.name} size="xl" />
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  {project.pinned && (
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-mono uppercase tracking-wider font-bold">
+                      <Pin className="w-3.5 h-3.5 fill-amber-400/30" />
+                      PINNED
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isDev) setShowDevModal(true);
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-full backdrop-blur-sm ${
+                      isDev
+                        ? "bg-amber-500/15 border border-amber-500/35 text-amber-300 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                        : "bg-white/5 border border-white/10 text-gray-300"
+                    }`}
+                  >
+                    {isDev ? (
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                    ) : (
+                      <Star className="w-4 h-4 text-purple-400" />
+                    )}
+                    <span className="text-sm tracking-wide font-mono uppercase">{project.status}</span>
+                  </button>
+                </div>
+                <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
+                  {project.name}
+                </h1>
+              </div>
             </div>
-            <h1 className="text-4xl md:text-6xl font-bold mb-6 tracking-tight">
-              {project.name}
-            </h1>
-            <p className="text-2xl text-gray-400 mb-12 tracking-wide leading-relaxed max-w-4xl">
+
+            <p className="text-2xl text-gray-400 mb-6 tracking-wide leading-relaxed max-w-4xl">
               {project.tagline}
             </p>
+
+            {/* Project Keywords */}
+            {keywords.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-8">
+                {keywords.map((kw, idx) => (
+                  <span
+                    key={`${kw}-${idx}`}
+                    className="px-3.5 py-1.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 font-mono text-xs font-bold tracking-wider uppercase"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Full description when no problem/solution narrative exists */}
+            {!project.problem && project.description && (
+              <p className="text-lg text-gray-300 mb-10 leading-relaxed max-w-4xl">
+                {project.description}
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-4 items-center">
-              {project.playstoreLink && project.playstoreLink.startsWith("http") && (
-                <button 
-                  onClick={() => window.open(project.playstoreLink, "_blank", "noopener,noreferrer")}
-                  className="px-8 py-4 bg-white hover:bg-gray-200 text-black font-bold rounded-lg transition-all duration-300 hover:scale-105 tracking-wide flex items-center gap-3 cursor-pointer shadow-xl shadow-white/10"
+              {isDev ? (
+                <button
+                  type="button"
+                  onClick={() => setShowDevModal(true)}
+                  className="px-8 py-4 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-bold rounded-xl transition-all duration-300 hover:scale-105 tracking-wide flex items-center gap-3 cursor-pointer shadow-xl shadow-amber-500/25"
                 >
-                  <img src={playPng} alt="PlayStore" className="w-6 h-6 object-contain" />
-                  DOWNLOAD NOW
+                  <Wrench className="w-5 h-5" />
+                  <span>
+                    {(project.users && project.users.toLowerCase() !== "live"
+                      ? project.users
+                      : "UNDER DEVELOPMENT"
+                    ).toUpperCase()}
+                  </span>
                 </button>
-              )}
-
-              <button 
-                onClick={() => {
-                  if (project.liveLink && project.liveLink.startsWith("http")) {
-                    window.open(project.liveLink, "_blank", "noopener,noreferrer");
-                  } else {
-                    setShowAlert(true);
-                  }
-                }}
-                className={`px-8 py-4 rounded-lg transition-all duration-300 hover:scale-105 font-semibold tracking-wide flex items-center gap-2 cursor-pointer ${
-                  project.liveLink && project.liveLink.startsWith("http") && (!project.playstoreLink || !project.playstoreLink.startsWith("http"))
-                    ? "bg-white text-black hover:bg-gray-200"
-                    : "bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10"
-                }`}
-              >
-                <ExternalLink className="w-5 h-5 text-blue-400" />
-                LIVE DEMO
-              </button>
-
-              {(!project.playstoreLink || !project.playstoreLink.startsWith("http")) && (
-                <button 
-                  onClick={() => {
-                    if (project.githubLink && project.githubLink.startsWith("http")) {
-                      window.open(project.githubLink, "_blank", "noopener,noreferrer");
-                    } else {
-                      setShowAlert(true);
-                    }
-                  }}
-                  className="px-8 py-4 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 transition-all duration-300 backdrop-blur-sm font-semibold tracking-wide flex items-center gap-2 cursor-pointer"
-                >
-                  <Github className="w-5 h-5 text-purple-400" />
-                  VIEW CODE
-                </button>
+              ) : availabilityLinks.length > 0 ? (
+                availabilityLinks.map((link, idx) => (
+                  <button
+                    key={link.id}
+                    type="button"
+                    onClick={() => {
+                      if (link.url && link.url.startsWith("http")) {
+                        window.open(link.url, "_blank", "noopener,noreferrer");
+                      } else {
+                        setShowAlert(true);
+                      }
+                    }}
+                    className={`px-7 py-4 rounded-xl transition-all duration-300 hover:scale-105 font-bold tracking-wide flex items-center gap-3 cursor-pointer ${
+                      idx === 0
+                        ? "bg-white hover:bg-gray-200 text-black shadow-xl shadow-white/10"
+                        : "bg-white/10 hover:bg-white/20 border border-white/15 text-white backdrop-blur-sm"
+                    }`}
+                  >
+                    <PlatformIcon
+                      platform={link.platform}
+                      className={`w-5 h-5 ${idx === 0 ? "" : "text-blue-400"}`}
+                    />
+                    <span>{link.label}</span>
+                    <ExternalLink className="w-4 h-4 opacity-60" />
+                  </button>
+                ))
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowAlert(true)}
+                    className="px-8 py-4 rounded-xl bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 transition-all duration-300 hover:scale-105 font-semibold tracking-wide flex items-center gap-2 cursor-pointer"
+                  >
+                    <ExternalLink className="w-5 h-5 text-blue-400" />
+                    LIVE DEMO
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAlert(true)}
+                    className="px-8 py-4 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-all duration-300 backdrop-blur-sm font-semibold tracking-wide flex items-center gap-2 cursor-pointer"
+                  >
+                    <Github className="w-5 h-5 text-purple-400" />
+                    VIEW CODE
+                  </button>
+                </>
               )}
 
               {/* Share Deep Link Button */}
               <button
                 onClick={handleShare}
-                className="px-6 py-4 bg-white/5 border border-white/10 hover:bg-white/10 text-gray-300 hover:text-white rounded-lg transition-all duration-300 backdrop-blur-sm font-semibold tracking-wide flex items-center gap-2 cursor-pointer"
+                className="px-6 py-4 bg-white/5 border border-white/10 hover:bg-white/10 text-gray-300 hover:text-white rounded-xl transition-all duration-300 backdrop-blur-sm font-semibold tracking-wide flex items-center gap-2 cursor-pointer"
                 title="Share Deep Link"
               >
                 {copiedShare ? (
@@ -497,6 +600,12 @@ export function ProjectDetail() {
           </motion.div>
         </div>
       </section>
+
+      {/* Development Status Popup Modal */}
+      <DevelopmentStatusModal
+        project={showDevModal ? project : null}
+        onClose={() => setShowDevModal(false)}
+      />
 
       {/* Alert Modal Overlay */}
       <AnimatePresence>

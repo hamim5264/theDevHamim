@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Plus, Edit, Trash2, Calendar, X, Check } from "lucide-react";
-import { usePortfolio, TimelineEvent, calculateDuration } from "../../context/PortfolioContext";
+import { Plus, Edit, Trash2, Calendar, X, Check, Pin, ArrowUp, ArrowDown } from "lucide-react";
+import { usePortfolio, TimelineEvent, calculateDuration, isTimelineEventPresent } from "../../context/PortfolioContext";
 
 export function AdminTimeline() {
-  const { timelineEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent } = usePortfolio();
+  const { timelineEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, reorderTimelineEvents } = usePortfolio();
 
   // Modal States
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -19,6 +19,7 @@ export function AdminTimeline() {
   const [formEndMonth, setFormEndMonth] = useState("");
   const [formEndDay, setFormEndDay] = useState("");
   const [formIsPresent, setFormIsPresent] = useState(false);
+  const [formPresentPosition, setFormPresentPosition] = useState<number>(1);
   const [formTitle, setFormTitle] = useState("");
   const [formSubtitle, setFormSubtitle] = useState("");
   const [formDescription, setFormDescription] = useState("");
@@ -30,6 +31,8 @@ export function AdminTimeline() {
     "July", "August", "September", "October", "November", "December"
   ];
 
+  const presentEvents = timelineEvents.filter((ev) => isTimelineEventPresent(ev));
+
   const openAddModal = () => {
     setModalMode("add");
     setFormStartYear(new Date().getFullYear().toString());
@@ -39,6 +42,7 @@ export function AdminTimeline() {
     setFormEndMonth("");
     setFormEndDay("");
     setFormIsPresent(false);
+    setFormPresentPosition(1);
     setFormTitle("");
     setFormSubtitle("");
     setFormDescription("");
@@ -57,7 +61,7 @@ export function AdminTimeline() {
     let eYear = event.endYear || "";
     let eMonth = event.endMonth || "";
     let eDay = event.endDay || "";
-    let isPres = event.isPresent || false;
+    let isPres = isTimelineEventPresent(event);
 
     if (!sYear && event.year) {
       if (event.year.toLowerCase().includes("present")) {
@@ -72,6 +76,8 @@ export function AdminTimeline() {
       }
     }
 
+    const existingPresentIndex = presentEvents.findIndex((ev) => ev.id === event.id);
+
     setFormStartYear(sYear || new Date().getFullYear().toString());
     setFormStartMonth(sMonth);
     setFormStartDay(sDay);
@@ -79,12 +85,47 @@ export function AdminTimeline() {
     setFormEndMonth(eMonth);
     setFormEndDay(eDay);
     setFormIsPresent(isPres);
+    setFormPresentPosition(existingPresentIndex >= 0 ? existingPresentIndex + 1 : 1);
     setFormTitle(event.title);
     setFormSubtitle(event.subtitle || "");
     setFormDescription(event.description);
     setFormTech(event.tech);
     setFormType(event.type);
     setIsModalOpen(true);
+  };
+
+  const applyPresentOrder = (targetId: string | number, targetIndex: number, baseEvents: TimelineEvent[]) => {
+    const currentPresent = baseEvents.filter((ev) => isTimelineEventPresent(ev));
+    const withoutTarget = currentPresent.filter((ev) => ev.id !== targetId);
+    const targetEvent = currentPresent.find((ev) => ev.id === targetId);
+    if (!targetEvent) return baseEvents;
+
+    const clampedIndex = Math.max(0, Math.min(targetIndex, withoutTarget.length));
+    const orderedPresent = [...withoutTarget];
+    orderedPresent.splice(clampedIndex, 0, targetEvent);
+
+    const priorityMap = new Map<string | number, number>();
+    orderedPresent.forEach((ev, idx) => priorityMap.set(ev.id, idx + 1));
+
+    return baseEvents.map((ev) =>
+      priorityMap.has(ev.id)
+        ? { ...ev, isPresent: true, presentPriority: priorityMap.get(ev.id) }
+        : { ...ev, presentPriority: undefined }
+    );
+  };
+
+  const handleSetPresentFirst = (eventId: string | number) => {
+    const reordered = applyPresentOrder(eventId, 0, timelineEvents);
+    reorderTimelineEvents(reordered);
+  };
+
+  const handleMovePresent = (eventId: string | number, direction: "up" | "down") => {
+    const currentIdx = presentEvents.findIndex((ev) => ev.id === eventId);
+    if (currentIdx === -1) return;
+    const nextIdx = direction === "up" ? currentIdx - 1 : currentIdx + 1;
+    if (nextIdx < 0 || nextIdx >= presentEvents.length) return;
+    const reordered = applyPresentOrder(eventId, nextIdx, timelineEvents);
+    reorderTimelineEvents(reordered);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -106,9 +147,10 @@ export function AdminTimeline() {
         ].filter(Boolean).join(" ");
 
     const displayYear = (startStr === endStr || !endStr) ? startStr : `${startStr} - ${endStr}`;
+    const eventId = modalMode === "add" ? Date.now().toString() : editingEventId;
 
     const eventData: TimelineEvent = {
-      id: modalMode === "add" ? Date.now().toString() : editingEventId,
+      id: eventId,
       year: displayYear,
       startYear: formStartYear.trim(),
       startMonth: formStartMonth || "",
@@ -117,6 +159,7 @@ export function AdminTimeline() {
       endMonth: formIsPresent ? "" : (formEndMonth || ""),
       endDay: formIsPresent ? "" : (formEndDay || ""),
       isPresent: formIsPresent,
+      presentPriority: formIsPresent ? formPresentPosition : undefined,
       title: formTitle.trim(),
       subtitle: formSubtitle.trim() || "",
       description: formDescription.trim(),
@@ -124,7 +167,14 @@ export function AdminTimeline() {
       type: formType,
     };
 
-    if (modalMode === "add") {
+    if (formIsPresent) {
+      const nextList =
+        modalMode === "add"
+          ? [eventData, ...timelineEvents]
+          : timelineEvents.map((ev) => (ev.id === editingEventId ? { ...ev, ...eventData } : ev));
+      const reordered = applyPresentOrder(eventId, Math.max(0, formPresentPosition - 1), nextList);
+      reorderTimelineEvents(reordered);
+    } else if (modalMode === "add") {
       addTimelineEvent(eventData);
     } else {
       updateTimelineEvent(editingEventId, eventData);
@@ -178,7 +228,13 @@ export function AdminTimeline() {
       {/* Timeline */}
       <div className="max-w-4xl">
         <AnimatePresence mode="popLayout">
-          {timelineEvents.map((event) => (
+          {timelineEvents.map((event) => {
+            const isPres = isTimelineEventPresent(event);
+            const presentRank = isPres
+              ? presentEvents.findIndex((ev) => ev.id === event.id) + 1
+              : 0;
+
+            return (
             <motion.div
               key={event.id}
               layout
@@ -194,8 +250,10 @@ export function AdminTimeline() {
               </div>
 
               {/* Event Card */}
-              <div className="p-6 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition-all duration-300 group">
-                <div className="flex items-start justify-between mb-4">
+              <div className={`p-6 rounded-xl bg-white/5 hover:bg-white/10 transition-all duration-300 group border ${
+                isPres && presentRank === 1 ? "border-amber-500/35" : "border-white/10"
+              }`}>
+                <div className="flex items-start justify-between gap-4 mb-4">
                   <div className="flex-1">
                     <div className="flex flex-wrap items-center gap-2.5 mb-2">
                       <span className="text-sm font-mono text-blue-400 font-semibold">{event.year}</span>
@@ -205,9 +263,20 @@ export function AdminTimeline() {
                         {calculateDuration(event)}
                       </span>
 
-                      {event.isPresent && (
+                      {isPres && (
                         <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-green-500/20 text-green-400 border border-green-500/30">
                           Present
+                        </span>
+                      )}
+
+                      {isPres && presentEvents.length > 1 && (
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                          presentRank === 1
+                            ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
+                            : "bg-white/5 text-gray-300 border-white/15"
+                        }`}>
+                          {presentRank === 1 && <Pin className="w-3 h-3 fill-amber-400/30" />}
+                          {presentRank === 1 ? "#1 Shown First" : `Present #${presentRank}`}
                         </span>
                       )}
                       
@@ -226,17 +295,47 @@ export function AdminTimeline() {
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {isPres && presentEvents.length > 1 && (
+                      <div className="flex items-center gap-1 mr-1">
+                        {presentRank > 1 && (
+                          <button
+                            onClick={() => handleSetPresentFirst(event.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Show this Present event first in public timeline"
+                          >
+                            <Pin className="w-3 h-3" />
+                            <span>Show First</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleMovePresent(event.id, "up")}
+                          disabled={presentRank <= 1}
+                          className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-25 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                          title="Move up"
+                        >
+                          <ArrowUp className="w-4 h-4 text-amber-300" />
+                        </button>
+                        <button
+                          onClick={() => handleMovePresent(event.id, "down")}
+                          disabled={presentRank >= presentEvents.length}
+                          className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-25 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                          title="Move down"
+                        >
+                          <ArrowDown className="w-4 h-4 text-amber-300" />
+                        </button>
+                      </div>
+                    )}
                     <button 
                       onClick={() => openEditModal(event)}
-                      className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                      className="p-2 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
                       title="Edit Event"
                     >
                       <Edit className="w-4 h-4 text-gray-400 hover:text-white" />
                     </button>
                     <button 
                       onClick={() => handleDelete(event.id, event.title)}
-                      className="p-2 rounded-lg hover:bg-red-500/10 transition-colors"
+                      className="p-2 rounded-lg hover:bg-red-500/10 transition-colors cursor-pointer"
                       title="Delete Event"
                     >
                       <Trash2 className="w-4 h-4 text-gray-400 hover:text-red-400" />
@@ -245,7 +344,8 @@ export function AdminTimeline() {
                 </div>
               </div>
             </motion.div>
-          ))}
+            );
+          })}
         </AnimatePresence>
       </div>
 
@@ -360,7 +460,7 @@ export function AdminTimeline() {
                           size={1}
                           value={formStartYear}
                           onChange={(e) => setFormStartYear(e.target.value)}
-                          className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                          className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                         >
                           <option value="">Year</option>
                           {Array.from({ length: new Date().getFullYear() - 1990 + 1 }, (_, i) => new Date().getFullYear() - i).map((y) => (
@@ -372,7 +472,7 @@ export function AdminTimeline() {
                         <select
                           value={formStartMonth}
                           onChange={(e) => setFormStartMonth(e.target.value)}
-                          className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                          className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                         >
                           <option value="">Month</option>
                           {monthsList.map((m) => (
@@ -384,7 +484,7 @@ export function AdminTimeline() {
                         <select
                           value={formStartDay}
                           onChange={(e) => setFormStartDay(e.target.value)}
-                          className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                          className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                         >
                           <option value="">Day</option>
                           {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
@@ -404,7 +504,7 @@ export function AdminTimeline() {
                             required={!formIsPresent}
                             value={formEndYear}
                             onChange={(e) => setFormEndYear(e.target.value)}
-                            className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                            className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                           >
                             <option value="">Year</option>
                             {Array.from({ length: new Date().getFullYear() - 1990 + 1 }, (_, i) => new Date().getFullYear() - i).map((y) => (
@@ -416,7 +516,7 @@ export function AdminTimeline() {
                           <select
                             value={formEndMonth}
                             onChange={(e) => setFormEndMonth(e.target.value)}
-                            className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                            className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                           >
                             <option value="">Month</option>
                             {monthsList.map((m) => (
@@ -428,7 +528,7 @@ export function AdminTimeline() {
                           <select
                             value={formEndDay}
                             onChange={(e) => setFormEndDay(e.target.value)}
-                            className="px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
+                            className="select-compact px-2.5 py-2 text-sm rounded-lg bg-zinc-800 border border-white/10 text-white focus:outline-none focus:border-white/30 transition-colors"
                           >
                             <option value="">Day</option>
                             {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
@@ -443,6 +543,40 @@ export function AdminTimeline() {
                       )}
                     </div>
                   </div>
+
+                  {/* Present Display Order Selector */}
+                  {formIsPresent && (
+                    <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                          <Pin className="w-3.5 h-3.5" />
+                          Present Display Order (Public Timeline)
+                        </span>
+                        <p className="text-[11px] text-gray-400 mt-0.5">
+                          Choose which Present event shows first when you have multiple ongoing roles.
+                        </p>
+                      </div>
+                      <select
+                        value={formPresentPosition}
+                        onChange={(e) => setFormPresentPosition(Number(e.target.value))}
+                        className="px-3.5 py-2 text-sm rounded-lg bg-zinc-800 border border-amber-500/35 text-white focus:outline-none focus:border-amber-400 transition-colors sm:w-48"
+                      >
+                        {Array.from(
+                          {
+                            length: Math.max(
+                              1,
+                              presentEvents.filter((ev) => ev.id !== editingEventId).length + 1
+                            ),
+                          },
+                          (_, idx) => idx + 1
+                        ).map((pos) => (
+                          <option key={pos} value={pos}>
+                            {pos === 1 ? "#1 — Show First" : `#${pos} — Position ${pos}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div>

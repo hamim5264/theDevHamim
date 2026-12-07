@@ -3,6 +3,23 @@ import { db, auth } from "../firebase";
 import { doc, setDoc, onSnapshot, updateDoc, increment } from "firebase/firestore";
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, onAuthStateChanged } from "firebase/auth";
 
+export type PlatformLinkType =
+  | "playstore"
+  | "appstore"
+  | "website"
+  | "webapp"
+  | "github"
+  | "apk"
+  | "demo"
+  | "custom";
+
+export interface AvailabilityLink {
+  id: string;
+  label: string;
+  url: string;
+  platform?: PlatformLinkType;
+}
+
 export interface Project {
   id: string | number;
   name: string;
@@ -10,9 +27,14 @@ export interface Project {
   description: string;
   tech: string[];
   impact: string;
+  keywords?: string[];
   status: string;
   image: string;
   users?: string;
+  availabilityLinks?: AvailabilityLink[];
+  developmentMessage?: string;
+  pinned?: boolean;
+  pinnedAt?: number;
   lastUpdated?: string;
   liveLink?: string;
   playstoreLink?: string;
@@ -37,6 +59,7 @@ export interface TimelineEvent {
   endMonth?: string;
   endDay?: string;
   isPresent?: boolean;
+  presentPriority?: number;
   title: string;
   description: string;
   tech: string;
@@ -121,7 +144,11 @@ export interface PersonalInfo {
   teams: string;
   businessInfo: string;
   profilePic: string;
+  profilePicPath?: string;
+  profilePicName?: string;
   resumeUrl: string;
+  resumePath?: string;
+  resumeName?: string;
   geminiApiKey?: string;
   // Family Information
   fatherName: string;
@@ -141,6 +168,7 @@ interface PortfolioContextType {
   addProject: (project: Project) => void;
   updateProject: (id: string | number, updatedProject: Partial<Project>) => void;
   deleteProject: (id: string | number) => void;
+  reorderProjects: (reordered: Project[]) => void;
   skills: Skill[];
   addSkill: (skill: Skill) => void;
   updateSkill: (name: string, updatedSkill: Partial<Skill>) => void;
@@ -149,6 +177,7 @@ interface PortfolioContextType {
   addTimelineEvent: (event: TimelineEvent) => void;
   updateTimelineEvent: (id: string | number, updatedEvent: Partial<TimelineEvent>) => void;
   deleteTimelineEvent: (id: string | number) => void;
+  reorderTimelineEvents: (events: TimelineEvent[]) => void;
   customSocialLinks: SocialLink[];
   addSocialLink: (link: SocialLink) => void;
   updateSocialLink: (id: string | number, updatedLink: Partial<SocialLink>) => void;
@@ -166,7 +195,7 @@ interface PortfolioContextType {
   updateVisionPillar: (id: string | number, updatedPillar: Partial<VisionPillar>) => void;
   deleteVisionPillar: (id: string | number) => void;
   personalInfo: PersonalInfo;
-  updatePersonalInfo: (info: Partial<PersonalInfo>) => void;
+  updatePersonalInfo: (info: Partial<PersonalInfo>) => Promise<void>;
   profileViews: number;
   loading: boolean;
   user: any;
@@ -504,30 +533,42 @@ export function calculateDuration(event: TimelineEvent): string {
   return "Completed";
 }
 
+export function isTimelineEventPresent(e: TimelineEvent): boolean {
+  return Boolean(e.isPresent || (e.year && e.year.toLowerCase().includes("present")));
+}
+
 export function sortTimelineEvents(events: TimelineEvent[]): TimelineEvent[] {
   return [...events].sort((a, b) => {
-    // Determine priority ranks:
-    // 0: Present Work Experience ('work') -> FIRST
-    // 1: Present Family Business ('family_business') -> SECOND
-    // 2: Present Other Categories -> THIRD
-    // 3: Non-Present events -> FOURTH (sorted by end date/year, start date/year)
-    const getRank = (e: TimelineEvent): number => {
-      // Check if marked isPresent OR string contains "present" (for legacy database entries)
-      const isPres = Boolean(e.isPresent || (e.year && e.year.toLowerCase().includes("present")));
-      if (!isPres) return 3;
-      if (e.type === "work") return 0;
-      if (e.type === "family_business") return 1;
-      return 2;
-    };
+    const aPres = isTimelineEventPresent(a);
+    const bPres = isTimelineEventPresent(b);
 
-    const rankA = getRank(a);
-    const rankB = getRank(b);
-
-    if (rankA !== rankB) {
-      return rankA - rankB; // Lower rank index comes first
+    // Present events always appear before completed/past events
+    if (aPres !== bPres) {
+      return aPres ? -1 : 1;
     }
 
-    // If both events share the same rank (e.g. both are non-present, or both are present work)
+    // Among Present events: respect explicit admin priority (1 = first, 2 = second, ...)
+    if (aPres && bPres) {
+      const aHasPrio = typeof a.presentPriority === "number" && a.presentPriority > 0;
+      const bHasPrio = typeof b.presentPriority === "number" && b.presentPriority > 0;
+      if (aHasPrio && bHasPrio && a.presentPriority !== b.presentPriority) {
+        return (a.presentPriority as number) - (b.presentPriority as number);
+      }
+      if (aHasPrio !== bHasPrio) {
+        return aHasPrio ? -1 : 1;
+      }
+
+      // Fallback order among unprioritized Present events: work -> family_business -> other
+      const getFallbackRank = (e: TimelineEvent): number => {
+        if (e.type === "work") return 0;
+        if (e.type === "family_business") return 1;
+        return 2;
+      };
+      const rankDiff = getFallbackRank(a) - getFallbackRank(b);
+      if (rankDiff !== 0) return rankDiff;
+    }
+
+    // Past events (or tie-breaker): sort by end year desc, then start year desc
     const getEnd = (e: TimelineEvent): number => {
       if (e.endYear && !isNaN(Number(e.endYear))) return Number(e.endYear);
       const matches = e.year?.match(/\d{4}/g);
@@ -915,7 +956,7 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
     // Helper: load from localStorage or use hardcoded defaults (NEVER writes to Firestore)
     const loadLocalDefaults = () => {
       const savedProjects = localStorage.getItem("portfolio_projects");
-      setProjects(savedProjects ? JSON.parse(savedProjects) : defaultProjects);
+      setProjects(sortProjectsWithPinned(savedProjects ? JSON.parse(savedProjects) : defaultProjects));
 
       const savedInfo = localStorage.getItem("portfolio_personal_info");
       setPersonalInfo(savedInfo ? JSON.parse(savedInfo) : defaultPersonalInfo);
@@ -952,11 +993,12 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
         // Projects — always use Firestore data if present, fallback to localStorage/defaults
         const dbProjects = data.projects || [];
         if (data.projects && data.projects.length > 0) {
-          setProjects(dbProjects);
-          localStorage.setItem("portfolio_projects", JSON.stringify(dbProjects));
+          const sortedProjects = sortProjectsWithPinned(dbProjects);
+          setProjects(sortedProjects);
+          localStorage.setItem("portfolio_projects", JSON.stringify(sortedProjects));
         } else {
           const saved = localStorage.getItem("portfolio_projects");
-          setProjects(saved ? JSON.parse(saved) : defaultProjects);
+          setProjects(sortProjectsWithPinned(saved ? JSON.parse(saved) : defaultProjects));
         }
 
         if (data.personalInfo) {
@@ -1069,13 +1111,31 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
+  // Helper to always place pinned projects first (ordered by pinnedAt ascending, preserving relative order)
+  function sortProjectsWithPinned(list: Project[]): Project[] {
+    return list
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => {
+        const aPinned = Boolean(a.item.pinned);
+        const bPinned = Boolean(b.item.pinned);
+        if (aPinned !== bPinned) return aPinned ? -1 : 1;
+        if (aPinned && bPinned) {
+          const aTime = a.item.pinnedAt ?? 0;
+          const bTime = b.item.pinnedAt ?? 0;
+          if (aTime !== bTime) return aTime - bTime;
+        }
+        return a.index - b.index;
+      })
+      .map((entry) => entry.item);
+  }
+
   // Helper to strip undefined values so Firestore never rejects payloads
   function cleanForFirestore<T>(data: T): T {
     return JSON.parse(JSON.stringify(data));
   }
 
   const addProject = async (project: Project) => {
-    const updated = [project, ...projects];
+    const updated = sortProjectsWithPinned([project, ...projects]);
     setProjects(updated);
     localStorage.setItem("portfolio_projects", JSON.stringify(updated));
     try {
@@ -1086,7 +1146,9 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateProject = async (id: string | number, updatedProject: Partial<Project>) => {
-    const updated = projects.map(p => p.id === id ? { ...p, ...updatedProject } : p);
+    const updated = sortProjectsWithPinned(
+      projects.map(p => p.id === id ? { ...p, ...updatedProject } : p)
+    );
     setProjects(updated);
     localStorage.setItem("portfolio_projects", JSON.stringify(updated));
     try {
@@ -1097,13 +1159,24 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteProject = async (id: string | number) => {
-    const updated = projects.filter(p => p.id !== id);
+    const updated = sortProjectsWithPinned(projects.filter(p => p.id !== id));
     setProjects(updated);
     localStorage.setItem("portfolio_projects", JSON.stringify(updated));
     try {
       await setDoc(doc(db, "portfolio", "data"), cleanForFirestore({ projects: updated }), { merge: true });
     } catch (err) {
       console.error("Firestore write failed (deleteProject):", err);
+    }
+  };
+
+  const reorderProjects = async (reordered: Project[]) => {
+    const updated = sortProjectsWithPinned(reordered);
+    setProjects(updated);
+    localStorage.setItem("portfolio_projects", JSON.stringify(updated));
+    try {
+      await setDoc(doc(db, "portfolio", "data"), cleanForFirestore({ projects: updated }), { merge: true });
+    } catch (err) {
+      console.error("Firestore write failed (reorderProjects):", err);
     }
   };
 
@@ -1170,6 +1243,17 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
       await setDoc(doc(db, "portfolio", "data"), cleanForFirestore({ timelineEvents: updated }), { merge: true });
     } catch (err) {
       console.error("Firestore write failed (deleteTimelineEvent):", err);
+    }
+  };
+
+  const reorderTimelineEvents = async (events: TimelineEvent[]) => {
+    const updated = sortTimelineEvents(events);
+    setTimelineEvents(updated);
+    localStorage.setItem("portfolio_timeline", JSON.stringify(updated));
+    try {
+      await setDoc(doc(db, "portfolio", "data"), cleanForFirestore({ timelineEvents: updated }), { merge: true });
+    } catch (err) {
+      console.error("Firestore write failed (reorderTimelineEvents):", err);
     }
   };
 
@@ -1318,9 +1402,9 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <PortfolioContext.Provider value={{ 
-      projects, addProject, updateProject, deleteProject,
+      projects, addProject, updateProject, deleteProject, reorderProjects,
       skills, addSkill, updateSkill, deleteSkill,
-      timelineEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent,
+      timelineEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, reorderTimelineEvents,
       customSocialLinks, addSocialLink, updateSocialLink, deleteSocialLink,
       achievements, addAchievement, updateAchievement, deleteAchievement,
       familyMembers, addFamilyMember, updateFamilyMember, deleteFamilyMember,

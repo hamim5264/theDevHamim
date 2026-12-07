@@ -1,16 +1,21 @@
+import { useState } from "react";
 import { motion } from "motion/react";
 import { Link } from "react-router";
-import { ArrowRight, Sparkles, Rocket, Brain, Target, Star, Download } from "lucide-react";
+import { ArrowRight, Sparkles, Rocket, Brain, Target, Star, Download, Wrench, Pin } from "lucide-react";
 import { Navigation } from "../components/Navigation";
-import { usePortfolio } from "../context/PortfolioContext";
+import { usePortfolio, Project } from "../context/PortfolioContext";
 import resumePdf from "../../../assets/Resume of Hamim_Flutter & AI Developer.pdf";
 import { ProfileImage } from "../components/ProfileImage";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { DevelopmentStatusModal } from "../components/DevelopmentStatusModal";
+import { getProjectKeywords, isDevelopmentStatus } from "../utils/projectHelpers";
 import Lottie from "lottie-react";
 import leoAnimation from "../../../assets/leo.json";
 
 
 export function Home() {
-  const { personalInfo } = usePortfolio();
+  const { personalInfo, projects } = usePortfolio();
+  const [devModalProject, setDevModalProject] = useState<Project | null>(null);
   const resumeLink = personalInfo.resumeUrl || resumePdf;
   return (
     <div className="min-h-screen bg-black text-white overflow-hidden">
@@ -80,8 +85,13 @@ export function Home() {
                   <ArrowRight className="w-5 h-5" />
                 </button>
               </Link>
-              <a href={resumeLink} download="Resume_of_Hamim.pdf">
-                <button className="px-8 py-4 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 transition-all duration-300 backdrop-blur-sm flex items-center gap-2 font-semibold tracking-wide text-white">
+              <a
+                href={resumeLink}
+                download={personalInfo.resumeName || "Resume_of_Hamim.pdf"}
+                target={resumeLink.startsWith("http") ? "_blank" : undefined}
+                rel={resumeLink.startsWith("http") ? "noopener noreferrer" : undefined}
+              >
+                <button className="px-8 py-4 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 transition-all duration-300 backdrop-blur-sm flex items-center gap-2 font-semibold tracking-wide text-white cursor-pointer">
                   <Download className="w-5 h-5" />
                   DOWNLOAD RESUME
                 </button>
@@ -253,38 +263,91 @@ export function Home() {
           </motion.div>
 
           <div className="grid md:grid-cols-2 gap-8 mb-12">
-            {usePortfolio().projects.slice(0, 4).map((project, i) => (
-              <motion.div
-                key={project.id || i}
-                initial={{ opacity: 0, y: 50 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.1, duration: 0.8 }}
-              >
-                <Link to={`/projects/${project.id}`}>
-                  <div className="group p-8 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-sm hover:bg-white/10 transition-all duration-500 hover:scale-105 cursor-pointer h-full">
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex items-center gap-3">
-                        <span className="text-3xl">{project.image}</span>
-                        <h3 className="text-3xl font-bold tracking-wide">{project.name}</h3>
+            {(() => {
+              const pinnedCount = projects.filter((p) => p.pinned).length;
+              const featuredCount = Math.max(4, pinnedCount);
+              return projects.slice(0, featuredCount);
+            })().map((project, i) => {
+              const isDev = isDevelopmentStatus(project.status);
+              const keywords = getProjectKeywords(project);
+
+              return (
+                <motion.div
+                  key={project.id || i}
+                  initial={{ opacity: 0, y: 50 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ delay: i * 0.1, duration: 0.8 }}
+                >
+                  <Link to={`/projects/${project.id}`} className="block h-full">
+                    <div className={`group p-8 rounded-2xl bg-white/5 backdrop-blur-sm hover:bg-white/10 transition-all duration-500 hover:scale-105 cursor-pointer h-full flex flex-col border ${
+                      project.pinned
+                        ? "border-amber-500/35 shadow-[0_0_25px_rgba(245,158,11,0.08)]"
+                        : "border-white/10"
+                    }`}>
+                      <div className="flex items-start justify-between gap-3 mb-4">
+                        <div className="flex items-center gap-3.5">
+                          <ProjectIcon image={project.image} name={project.name} size="md" />
+                          <h3 className="text-2xl sm:text-3xl font-bold tracking-wide">{project.name}</h3>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 flex-shrink-0">
+                          {project.pinned && (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-full tracking-wider uppercase font-mono bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                              <Pin className="w-2.5 h-2.5 fill-amber-400/30" />
+                              PINNED
+                            </span>
+                          )}
+                          {isDev ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDevModalProject(project);
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full tracking-wide uppercase font-mono bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 cursor-pointer"
+                              title="Tap for development note"
+                            >
+                              <Wrench className="w-3 h-3" />
+                              <span>{project.status}</span>
+                            </button>
+                          ) : (
+                            <span className="text-xs px-3 py-1 rounded-full tracking-wide uppercase font-mono bg-green-500/20 text-green-400 border border-green-500/30">
+                              {project.status}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span className={`text-xs px-3 py-1 rounded-full tracking-wide uppercase font-mono ${
-                        project.status === 'Live'
-                          ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                          : 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                      }`}>
-                        {project.status}
-                      </span>
+                      <p className="text-gray-400 mb-4 tracking-wide text-sm">
+                        {project.tech.slice(0, 4).join(" • ")}
+                      </p>
+                      <div className="mt-auto flex flex-wrap items-center gap-2">
+                        {keywords.length > 0 ? (
+                          keywords.slice(0, 3).map((kw, idx) => (
+                            <span
+                              key={`${kw}-${idx}`}
+                              className="text-xs px-2.5 py-1 rounded-md bg-purple-500/15 border border-purple-500/25 font-mono font-semibold text-purple-300 uppercase"
+                            >
+                              {kw}
+                            </span>
+                          ))
+                        ) : (
+                          <p className="text-lg font-bold tracking-wide text-purple-400">
+                            {project.users || project.impact}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <p className="text-gray-400 mb-4 tracking-wide text-sm">
-                      {project.tech.slice(0, 4).join(" • ")}
-                    </p>
-                    <p className="text-xl font-bold tracking-wide text-purple-400">{project.users || project.impact}</p>
-                  </div>
-                </Link>
-              </motion.div>
-            ))}
+                  </Link>
+                </motion.div>
+              );
+            })}
           </div>
+
+          <DevelopmentStatusModal
+            project={devModalProject}
+            onClose={() => setDevModalProject(null)}
+          />
 
           <motion.div
             initial={{ opacity: 0, y: 20 }}

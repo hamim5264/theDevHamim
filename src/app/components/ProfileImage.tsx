@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { usePortfolio } from '../context/PortfolioContext';
-import hamimPic from '../../../assets/hamim.png';
+import { useState, useEffect } from "react";
+import { usePortfolio } from "../context/PortfolioContext";
+import hamimPic from "../../../assets/hamim.png";
 
 interface ProfileImageProps {
   className?: string;
@@ -8,57 +8,26 @@ interface ProfileImageProps {
 }
 
 export function ProfileImage({ className, alt }: ProfileImageProps) {
-  const { personalInfo, loading } = usePortfolio();
-  const [showFallback, setShowFallback] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
+  const { personalInfo } = usePortfolio();
   const [hasError, setHasError] = useState(false);
 
+  const configuredPic = personalInfo?.profilePic?.trim() || "";
+  const isCustomPic =
+    configuredPic.length > 0 && configuredPic !== "/assets/hamim.png";
+
+  // Reset error state whenever the profile photo URL changes (e.g. replaced in Admin Media)
   useEffect(() => {
-    // Set a timeout of 5 seconds to fallback if the image hasn't loaded
-    const timer = setTimeout(() => {
-      if (!imageLoaded) {
-        setShowFallback(true);
-      }
-    }, 5000);
+    setHasError(false);
+  }, [configuredPic]);
 
-    return () => clearTimeout(timer);
-  }, [imageLoaded]);
-
-  // If loading completes and no valid profile pic is found, fallback
-  useEffect(() => {
-    if (!loading) {
-      if (!personalInfo?.profilePic || personalInfo.profilePic === "/assets/hamim.png" || personalInfo.profilePic === "") {
-        setShowFallback(true);
-      }
-    }
-  }, [loading, personalInfo]);
-
-  const handleImageError = () => {
-    setHasError(true);
-    setShowFallback(true);
-  };
-
-  const handleImageLoad = () => {
-    setImageLoaded(true);
-  };
-
-  // Determine the source to show
-  // While loading or before 5s, try the DB profile pic.
-  // If fallback is triggered, use the local imported hamimPic.
-  let src = personalInfo?.profilePic;
-  if (showFallback || hasError) {
-    src = hamimPic;
-  } else if (!src) {
-    src = hamimPic;
-  }
+  const src = isCustomPic && !hasError ? configuredPic : hamimPic;
 
   return (
-    <img 
+    <img
       src={src}
-      alt={alt || "Profile"} 
+      alt={alt || "Profile"}
       className={className}
-      onError={handleImageError}
-      onLoad={handleImageLoad}
+      onError={() => setHasError(true)}
     />
   );
 }

@@ -72,8 +72,13 @@ export function Portfolio() {
                 <Rocket className="w-5 h-5" />
                 Explore Journey
               </button>
-              <a href={resumeLink} download="Resume_of_Hamim.pdf">
-                <button className="px-8 py-4 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 transition-all duration-300 backdrop-blur-sm flex items-center gap-2 text-white">
+              <a
+                href={resumeLink}
+                download={personalInfo.resumeName || "Resume_of_Hamim.pdf"}
+                target={resumeLink.startsWith("http") ? "_blank" : undefined}
+                rel={resumeLink.startsWith("http") ? "noopener noreferrer" : undefined}
+              >
+                <button className="px-8 py-4 bg-white/5 border border-white/10 rounded-lg hover:bg-white/10 transition-all duration-300 backdrop-blur-sm flex items-center gap-2 text-white cursor-pointer">
                   <Download className="w-5 h-5" />
                   Download Resume
                 </button>
